@@ -11,11 +11,11 @@ params:
   default:
     ssm: /bitcot/${sls:stage}
     # Lambda autoscaling: provisioned concurrency (warm, VPC-attached instances) scaled by
-    # Application Auto Scaling between min and max. Set graphqlPcAutoscaling to "none" and
-    # graphqlProvisionedConcurrency to 0 on accounts whose Lambda concurrency quota is 10.
-    graphqlProvisionedConcurrency: 1
-    graphqlMaxProvisionedConcurrency: 5
-    graphqlPcAutoscaling: pc-autoscaling
+    # Application Auto Scaling between min and max. The profile comes from Terraform, which
+    # reads the account's Lambda concurrency quota (config/concurrency-<profile>.yml).
+    graphqlProvisionedConcurrency: ${file(./config/concurrency-${ssm:/bitcot/${sls:stage}/lambda_concurrency_profile}.yml):provisioned}
+    graphqlMaxProvisionedConcurrency: ${file(./config/concurrency-${ssm:/bitcot/${sls:stage}/lambda_concurrency_profile}.yml):maxProvisioned}
+    graphqlPcAutoscaling: ${file(./config/concurrency-${ssm:/bitcot/${sls:stage}/lambda_concurrency_profile}.yml):autoscaling}
 
 provider:
   name: aws

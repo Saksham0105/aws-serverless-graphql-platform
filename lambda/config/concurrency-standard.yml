@@ -1,0 +1,5 @@
+# Lambda concurrency quota >= 100: one warm provisioned instance of the GraphQL
+# function, scaled up to 5 by Application Auto Scaling (resources/pc-autoscaling.yml).
+provisioned: 1
+maxProvisioned: 5
+autoscaling: pc-autoscaling

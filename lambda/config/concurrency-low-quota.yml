@@ -1,0 +1,6 @@
+# New accounts start with a Lambda concurrency quota of 10, and Lambda keeps 10
+# unreserved, so no provisioned concurrency can be allocated. Functions still scale on
+# demand up to the quota. Terraform switches back to `standard` once the quota is raised.
+provisioned: 0
+maxProvisioned: 0
+autoscaling: none

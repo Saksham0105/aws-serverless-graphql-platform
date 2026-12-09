@@ -1,3 +1,10 @@
+# Lambda provisioned concurrency needs quota headroom: Lambda keeps 10 executions
+# unreserved, and new accounts start at a quota of 10.
+data "aws_servicequotas_service_quota" "lambda_concurrency" {
+  service_code = "lambda"
+  quota_code   = "L-B99A9384" # Concurrent executions
+}
+
 # Contract between Terraform (platform) and the application pipelines.
 # Serverless reads these with ${ssm:/bitcot/prod/...}; GitHub Actions reads them with
 # `aws ssm get-parameter`. Only identifiers and ARNs are stored here, never secret values.
@@ -41,6 +48,7 @@ locals {
     ecs_service                = module.graphql_server.service_name
     ecs_task_family            = module.graphql_server.task_definition_family
     ecs_container_name         = module.graphql_server.container_name
+    lambda_concurrency_profile = data.aws_servicequotas_service_quota.lambda_concurrency.value >= 100 ? "standard" : "low-quota"
   }
 }
 
