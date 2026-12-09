@@ -64,6 +64,11 @@ resource "aws_iam_role" "deploy" {
 # Frontend publishing: S3 sync + invalidation (CloudFront hosting) or a manual
 # deployment to the Amplify branch (Amplify hosting).
 locals {
+  # Placeholders keep the unused branch renderable for linters (only one branch is applied).
+  amplify_app_arn             = coalesce(var.amplify_app_arn, "unused")
+  frontend_bucket_arn         = coalesce(var.frontend_bucket_arn, "unused")
+  cloudfront_distribution_arn = coalesce(var.cloudfront_distribution_arn, "unused")
+
   # Encoded per branch: the two statement lists have different shapes.
   frontend_statements = jsondecode(var.amplify_app_arn != null ? jsonencode([
     {
@@ -71,8 +76,8 @@ locals {
       Effect = "Allow"
       Action = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob", "amplify:ListJobs", "amplify:StopJob", "amplify:GetBranch"]
       Resource = [
-        "${var.amplify_app_arn}/branches/${var.amplify_branch}",
-        "${var.amplify_app_arn}/branches/${var.amplify_branch}/jobs/*",
+        "${local.amplify_app_arn}/branches/${var.amplify_branch}",
+        "${local.amplify_app_arn}/branches/${var.amplify_branch}/jobs/*",
       ]
     },
     ]) : jsonencode([
@@ -80,13 +85,13 @@ locals {
       Sid      = "FrontendBucket"
       Effect   = "Allow"
       Action   = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-      Resource = [var.frontend_bucket_arn, "${var.frontend_bucket_arn}/*"]
+      Resource = [local.frontend_bucket_arn, "${local.frontend_bucket_arn}/*"]
     },
     {
       Sid      = "CloudFrontInvalidate"
       Effect   = "Allow"
       Action   = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"]
-      Resource = var.cloudfront_distribution_arn
+      Resource = local.cloudfront_distribution_arn
     },
   ]))
 }
