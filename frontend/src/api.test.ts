@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, type Task } from "./api";
+import { apiRejectsAnonymous, applyEvent, type Task } from "./api";
+
+describe("apiRejectsAnonymous", () => {
+  const respond = (status: number) => (async () => new Response("{}", { status })) as unknown as typeof fetch;
+
+  it("is true only when the API answers 401 to an anonymous call", async () => {
+    expect(await apiRejectsAnonymous(respond(401))).toBe(true);
+    expect(await apiRejectsAnonymous(respond(200))).toBe(false);
+  });
+
+  it("is null when the API cannot be reached", async () => {
+    const fail = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    expect(await apiRejectsAnonymous(fail)).toBeNull();
+  });
+});
 
 const t = (id: string, createdAt: string, done = false): Task => ({ id, title: `t${id}`, done, createdAt });
 

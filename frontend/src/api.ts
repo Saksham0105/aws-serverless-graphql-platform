@@ -63,6 +63,23 @@ export const api = {
     ),
 };
 
+/**
+ * Live access-control check: calls the API without a token and expects the JWT authorizer to
+ * reject it (401). Returns false if the request got through, null if it could not be checked.
+ */
+export async function apiRejectsAnonymous(fetchFn: typeof fetch = fetch): Promise<boolean | null> {
+  try {
+    const res = await fetchFn("/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "{ __typename }" }),
+    });
+    return res.status === 401;
+  } catch {
+    return null;
+  }
+}
+
 /** Applies a subscription event to the local list (idempotent, so our own mutations are not applied twice). */
 export function applyEvent(tasks: Task[], event: TaskEvent): Task[] {
   const rest = tasks.filter((t) => t.id !== event.task.id);

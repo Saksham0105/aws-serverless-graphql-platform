@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   api,
+  apiRejectsAnonymous,
   applyEvent,
   AuthError,
   subscribeToTasks,
@@ -10,6 +11,7 @@ import {
   type TaskEvent,
 } from "./api";
 import { authConfigured, completeSignIn, currentUser, signIn, signOut, type User } from "./auth";
+import { Requirements } from "./Requirements";
 
 const WS_URL = import.meta.env.VITE_WS_URL as string | undefined;
 // Set at build time from SSM (cloudfront | amplify), so the UI names the CDN that actually serves it.
@@ -124,6 +126,7 @@ function TaskBoard({ user }: { user: User }) {
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [anonymousBlocked, setAnonymousBlocked] = useState<boolean | null>(null);
   const [socket, setSocket] = useState<SocketStatus>("offline");
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [title, setTitle] = useState("");
@@ -133,6 +136,7 @@ function TaskBoard({ user }: { user: User }) {
 
   const refreshHealth = useCallback(() => {
     setChecking(true);
+    apiRejectsAnonymous().then(setAnonymousBlocked);
     api
       .health()
       .then((h) => (setHealth(h), setHealthError(false)))
@@ -359,6 +363,14 @@ function TaskBoard({ user }: { user: User }) {
             </section>
           </div>
         </main>
+
+        <Requirements
+          cdn={CDN}
+          signedIn
+          health={healthError ? null : health}
+          socket={socket}
+          anonymousBlocked={anonymousBlocked}
+        />
 
         <footer className="foot">
           <div className="flow" aria-label="Request path">
