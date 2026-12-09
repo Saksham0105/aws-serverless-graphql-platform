@@ -81,6 +81,7 @@ locals {
       Resource = [
         "${local.amplify_app_arn}/branches/${var.amplify_branch}",
         "${local.amplify_app_arn}/branches/${var.amplify_branch}/jobs/*",
+        "${local.amplify_app_arn}/branches/${var.amplify_branch}/deployments/*",
       ]
     },
     ]) : jsonencode([
