@@ -20,6 +20,12 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_oidc_subject_prefix" {
+  description = "OIDC sub prefix when the repo uses GitHub's immutable subject format, e.g. repo:owner@123/repo@456 (see GET /repos/{repo}/actions/oidc/customization/sub). Null = repo:<github_repository>."
+  type        = string
+  default     = null
+}
+
 variable "create_oidc_provider" {
   description = "Set to false if the account already has the GitHub OIDC provider"
   type        = bool

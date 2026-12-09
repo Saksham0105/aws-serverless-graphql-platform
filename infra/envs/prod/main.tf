@@ -97,6 +97,7 @@ module "cicd_iam" {
   stage                       = var.stage
   region                      = var.region
   github_repository           = var.github_repository
+  github_oidc_subject_prefix  = var.github_oidc_subject_prefix
   create_oidc_provider        = var.create_github_oidc_provider
   lambda_service              = local.lambda_service
   artifacts_bucket_arn        = aws_s3_bucket.artifacts.arn

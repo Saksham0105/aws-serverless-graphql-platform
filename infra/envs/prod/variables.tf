@@ -18,6 +18,12 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_oidc_subject_prefix" {
+  description = "Set when GitHub issues immutable OIDC subjects for the repo (sub_claim_prefix from GET /repos/{repo}/actions/oidc/customization/sub)"
+  type        = string
+  default     = null
+}
+
 variable "create_github_oidc_provider" {
   type    = bool
   default = true

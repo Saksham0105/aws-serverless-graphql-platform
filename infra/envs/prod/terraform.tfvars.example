@@ -2,6 +2,10 @@
 github_repository = "your-github-user/bitcot-graphql-serverless"
 alert_emails      = ["you@example.com"]
 
+# If the repo uses GitHub's immutable OIDC subjects, copy sub_claim_prefix from
+#   gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+# github_oidc_subject_prefix = "repo:owner@123/repo@456"
+
 # Frontend CDN. Use "amplify" if the account cannot create CloudFront distributions yet
 # ("Your account must be verified before you can add new CloudFront resources").
 # frontend_hosting = "amplify"
