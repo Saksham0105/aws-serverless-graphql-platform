@@ -57,6 +57,14 @@ Turn it on with `db_create_read_replica = true` and `terraform apply`. Nothing e
 Terraform publishes the replica's endpoint and resource id to SSM, and the next Lambda deploy
 picks them up (both are `none` while there is no replica).
 
+> **AWS constraint: managed master password vs. replica.** RDS for PostgreSQL rejects
+> `CreateDBInstanceReadReplica` when the source instance uses `manage_master_user_password`
+> ("Creating read replicas for source instance with engine postgres where
+> ManageMasterUserPassword is enabled is not supported"). This platform keeps the
+> RDS-managed, auto-rotated master secret, so the replica stays off by default. Enabling it
+> means moving the admin credential to a Terraform-owned Secrets Manager secret with a
+> rotation Lambda first. That trade is only worth it once read load actually needs it, and at
+> that point Aurora PostgreSQL (managed secrets plus replica auto scaling) is the better target.
 - **Where reads go.** The `tasks` and `task` queries run on the replica; mutations and
   everything in the Fargate server stay on the primary. RDS Proxy cannot target a non-Aurora
   replica, so the Lambda connects to it directly with a pool of 1 per container.

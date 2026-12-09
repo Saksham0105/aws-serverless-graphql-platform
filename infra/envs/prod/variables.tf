@@ -74,8 +74,9 @@ variable "db_multi_az" {
 }
 
 variable "db_create_read_replica" {
-  type    = bool
-  default = false
+  description = "RDS rejects replicas of an instance with an RDS-managed master password; see docs/database.md#read-replica"
+  type        = bool
+  default     = false
 }
 
 variable "db_backup_retention_days" {
