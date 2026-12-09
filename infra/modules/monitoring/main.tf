@@ -197,7 +197,8 @@ resource "aws_cloudwatch_dashboard" "this" {
 # Cost guardrail
 # ---------------------------------------------------------------------------
 resource "aws_budgets_budget" "monthly" {
-  count        = var.monthly_budget_usd > 0 ? 1 : 0
+  # A budget notification needs at least one subscriber.
+  count        = var.monthly_budget_usd > 0 && length(var.alert_emails) > 0 ? 1 : 0
   name         = "${var.name}-monthly"
   budget_type  = "COST"
   limit_amount = tostring(var.monthly_budget_usd)
