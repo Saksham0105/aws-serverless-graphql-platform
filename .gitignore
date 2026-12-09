@@ -1,0 +1,32 @@
+# dependencies / builds
+node_modules/
+dist/
+.serverless/
+.esbuild/
+coverage/
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+crash.log
+*.tfplan
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# misc
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# assessment brief (not part of the deliverable)
+*.pdf
+*.tsbuildinfo

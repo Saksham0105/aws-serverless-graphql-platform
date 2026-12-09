@@ -1,0 +1,14 @@
+# Accepted risks. Every entry is a deliberate decision, explained in docs/security.md.
+
+# S3 buckets use SSE-S3 (AES-256) rather than a customer-managed KMS key.
+# They contain only reproducible build artifacts, Terraform state (access limited by IAM,
+# versioned, TLS-only) and public website files. CMKs would add KMS cost and
+# key-policy coupling with CloudFront OAC for no meaningful confidentiality gain.
+AVD-AWS-0132
+AWS-0132
+
+# Internal ALB listener is plain HTTP. It has no public IP, sits in private subnets, and
+# its security group admits only the Lambda security group. TLS inside the VPC would
+# require ACM Private CA (~USD 400/month). Requests also carry a shared token checked by the app.
+AVD-AWS-0054
+AWS-0054

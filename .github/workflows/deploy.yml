@@ -1,0 +1,242 @@
+# Continuous delivery to production.
+#
+#   CI (tests, scans) ─► backend (approval gate) ──────────────────────► frontend
+#                         ├ build + scan + push image (tag = git SHA)
+#                         ├ serverless deploy  (Lambdas, WebSocket API)
+#                         ├ migrate (Lambda inside the VPC)
+#                         ├ ECS rolling deploy (circuit breaker + alarm rollback)
+#                         ├ smoke test through CloudFront
+#                         ├ 3-minute alarm bake
+#                         └ on failure: serverless rollback + previous ECS revision
+#
+# AWS access uses GitHub OIDC: there are no AWS keys in GitHub. The only secret is
+# SERVERLESS_ACCESS_KEY (Serverless Framework v4 licence).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two production deploys at once, and never cancel one halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  PROJECT: bitcot
+  STAGE: prod
+  SLS_SERVICE: bitcot-api
+  VERSION: ${{ github.sha }}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  backend:
+    name: Backend (Lambda + Fargate)
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: production # required reviewers are configured on this environment
+    timeout-minutes: 45
+    permissions:
+      id-token: write # OIDC
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - name: Load platform config from SSM
+        run: scripts/load-ssm-env.sh
+
+      # ------------------------------------------------------------ capture rollback points
+      - name: Record currently-live versions (rollback targets)
+        id: before
+        run: |
+          echo "sls_timestamp=$(scripts/serverless-previous-deploy.sh "$SLS_SERVICE" "$STAGE")" >> "$GITHUB_OUTPUT"
+          echo "ecs_task_def=$(aws ecs describe-services --cluster "$SSM_ECS_CLUSTER" --services "$SSM_ECS_SERVICE" \
+            --query 'services[0].taskDefinition' --output text)" >> "$GITHUB_OUTPUT"
+
+      # ------------------------------------------------------------ container image
+      - uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: graphql-server
+          load: true
+          tags: ${{ env.SSM_ECR_REPOSITORY_URL }}:${{ env.VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan image before it can reach production
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.SSM_ECR_REPOSITORY_URL }}:${{ env.VERSION }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Push image (immutable tag = commit SHA)
+        run: docker push "$SSM_ECR_REPOSITORY_URL:$VERSION"
+
+      # ------------------------------------------------------------ Lambdas
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lambda/package-lock.json
+      - run: npm ci
+        working-directory: lambda
+      - name: serverless deploy
+        id: sls
+        working-directory: lambda
+        env:
+          SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+        run: npx serverless deploy --stage "$STAGE" --region "$AWS_REGION" --conceal
+
+      - name: Run database migrations (inside the VPC)
+        run: |
+          aws lambda invoke --function-name "$SLS_SERVICE-$STAGE-migrate" \
+            --cli-read-timeout 180 --log-type Tail out.json \
+            --query 'FunctionError' --output text > fn-error.txt
+          cat out.json; echo
+          if [ "$(cat fn-error.txt)" != "None" ]; then echo "::error::migration failed"; exit 1; fi
+
+      # ------------------------------------------------------------ ECS Fargate
+      - name: ECS rolling deploy
+        id: ecs
+        run: scripts/ecs-deploy.sh "$SSM_ECR_REPOSITORY_URL:$VERSION" "$VERSION"
+
+      # ------------------------------------------------------------ verify
+      - name: Smoke test (through CloudFront, WAF and the JWT authorizer)
+        env:
+          CHECK_FRONTEND: "false"
+        run: |
+          # Test-user credentials come from Secrets Manager at run time and the token is masked.
+          token=$(scripts/get-smoke-token.sh)
+          echo "::add-mask::$token"
+          SMOKE_TOKEN="$token" scripts/smoke-test.sh "$SSM_FRONTEND_URL" "$VERSION"
+
+      - name: Bake - watch alarms for 3 minutes
+        run: |
+          scripts/check-alarms.sh 180 \
+            "bitcot-prod-lambda-graphql-errors" \
+            "bitcot-prod-lambda-subscriptions-errors" \
+            "bitcot-prod-lambda-wsAuthorizer-errors" \
+            "bitcot-prod-api-5xx" \
+            "bitcot-prod-graphql-server-5xx" \
+            "bitcot-prod-ecs-unhealthy-targets"
+
+      # ------------------------------------------------------------ automated rollback
+      - name: Roll back Lambdas to the previous deployment
+        if: failure() && steps.sls.outcome != 'skipped' && steps.before.outputs.sls_timestamp != ''
+        working-directory: lambda
+        env:
+          SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+        run: |
+          echo "::warning::Rolling back Lambdas to deployment ${{ steps.before.outputs.sls_timestamp }}"
+          npx serverless rollback --stage "$STAGE" --region "$AWS_REGION" \
+            --timestamp "${{ steps.before.outputs.sls_timestamp }}"
+
+      - name: Roll back ECS to the previous task definition
+        if: failure() && steps.ecs.outcome != 'skipped' && steps.before.outputs.ecs_task_def != ''
+        run: |
+          echo "::warning::Rolling back ECS to ${{ steps.before.outputs.ecs_task_def }}"
+          aws ecs update-service --cluster "$SSM_ECS_CLUSTER" --service "$SSM_ECS_SERVICE" \
+            --task-definition "${{ steps.before.outputs.ecs_task_def }}" >/dev/null
+          aws ecs wait services-stable --cluster "$SSM_ECS_CLUSTER" --services "$SSM_ECS_SERVICE"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Backend deploy: ${{ job.status }}"
+            echo "- Version: \`$VERSION\`"
+            echo "- Previous Lambda deployment: \`${{ steps.before.outputs.sls_timestamp || 'none (first deploy)' }}\`"
+            echo "- Previous ECS task definition: \`${{ steps.before.outputs.ecs_task_def }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  frontend:
+    name: Frontend (S3 + CloudFront)
+    needs: backend
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+
+      - name: Load platform config from SSM
+        run: scripts/load-ssm-env.sh
+
+      - name: Resolve build-time config (WebSocket URL, Cognito)
+        run: |
+          ws=$(aws cloudformation describe-stacks --stack-name "$SLS_SERVICE-$STAGE" \
+            --query "Stacks[0].Outputs[?OutputKey=='WebSocketUrl'].OutputValue" --output text)
+          {
+            echo "VITE_WS_URL=$ws"
+            echo "VITE_COGNITO_DOMAIN=$SSM_COGNITO_HOSTED_UI_URL"
+            echo "VITE_COGNITO_CLIENT_ID=$SSM_COGNITO_WEB_CLIENT_ID"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build
+        working-directory: frontend
+        run: npm ci && npm run build
+
+      - name: Record the live release and archive the new one
+        id: release
+        run: |
+          prev=$(aws s3 cp "s3://$SSM_ARTIFACTS_BUCKET/frontend/current" - 2>/dev/null || true)
+          echo "previous=$prev" >> "$GITHUB_OUTPUT"
+          aws s3 sync frontend/dist "s3://$SSM_ARTIFACTS_BUCKET/frontend/releases/$VERSION/" --only-show-errors
+
+      - name: Publish
+        id: publish
+        run: scripts/deploy-frontend.sh frontend/dist
+
+      - name: Smoke test
+        run: |
+          token=$(scripts/get-smoke-token.sh)
+          echo "::add-mask::$token"
+          SMOKE_TOKEN="$token" scripts/smoke-test.sh "$SSM_FRONTEND_URL"
+
+      - name: Mark release as current
+        run: echo -n "$VERSION" | aws s3 cp - "s3://$SSM_ARTIFACTS_BUCKET/frontend/current"
+
+      - name: Roll back to the previous release
+        if: failure() && steps.publish.outcome != 'skipped' && steps.release.outputs.previous != ''
+        run: |
+          prev="${{ steps.release.outputs.previous }}"
+          echo "::warning::Rolling frontend back to $prev"
+          aws s3 sync "s3://$SSM_ARTIFACTS_BUCKET/frontend/releases/$prev/" rollback-dist --only-show-errors
+          scripts/deploy-frontend.sh rollback-dist
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Frontend deploy: ${{ job.status }}"
+            echo "- URL: $SSM_FRONTEND_URL"
+            echo "- Release: \`$VERSION\` (previous: \`${{ steps.release.outputs.previous || 'none' }}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

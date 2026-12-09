@@ -1,0 +1,37 @@
+# Local development: Postgres + the private GraphQL server, built from the same
+# Dockerfile that CI pushes to ECR.
+#   docker compose up --build
+#   curl -s localhost:4000/graphql -H 'content-type: application/json' \
+#        -H 'x-internal-token: local-dev-token' -d '{"query":"{ health { status database } }"}'
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: bitcot
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: local-only-password
+    ports: ["5432:5432"]
+    volumes:
+      - ./db/local-init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d bitcot"]
+      interval: 3s
+      retries: 20
+
+  graphql-server:
+    build: ./graphql-server
+    environment:
+      NODE_ENV: development
+      DB_HOST: postgres
+      DB_NAME: bitcot
+      DB_USER: app_user
+      DB_PASSWORD: local-only-password
+      DB_AUTH: password # in AWS: IAM auth through RDS Proxy
+      DB_SSL: "false"
+      INTERNAL_API_TOKEN: local-dev-token
+      APP_VERSION: local
+    ports: ["4000:4000"]
+    read_only: true # mirrors readonlyRootFilesystem in the ECS task definition
+    depends_on:
+      postgres:
+        condition: service_healthy

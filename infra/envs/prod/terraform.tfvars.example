@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+github_repository = "your-github-user/bitcot-graphql-serverless"
+alert_emails      = ["you@example.com"]
+
+# Optional custom domain. The DNS for it stays at your existing provider (e.g. Netlify):
+# add the CNAMEs from the `acm_validation_records` output, then a CNAME to `cloudfront_domain_name`.
+# domain_name = "bitcot.example.com"
+
+# --- Cost / resilience knobs ---
+# db_multi_az        = true   # production HA: synchronous standby in a second AZ
+# single_nat_gateway = false  # production HA: one NAT per AZ
+# protect_resources  = false  # throw-away environment: allows `terraform destroy`

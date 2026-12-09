@@ -1,0 +1,2 @@
+# Selected when provisioned-concurrency autoscaling is disabled (graphqlPcAutoscaling: none).
+Resources: {}

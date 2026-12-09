@@ -1,0 +1,274 @@
+# Serverless Framework v4: GraphQL Lambda functions.
+#
+# The shared infrastructure (VPC, RDS Proxy, HTTP API, secrets, buckets) is owned by
+# Terraform and handed over through SSM Parameter Store under /bitcot/<stage>/...
+# This stack owns only application code: functions, routes, the WebSocket API and
+# the subscriptions table.
+service: bitcot-api
+frameworkVersion: "4"
+
+params:
+  default:
+    ssm: /bitcot/${sls:stage}
+    # Lambda autoscaling: provisioned concurrency (warm, VPC-attached instances) scaled by
+    # Application Auto Scaling between min and max. Set graphqlPcAutoscaling to "none" and
+    # graphqlProvisionedConcurrency to 0 on accounts whose Lambda concurrency quota is 10.
+    graphqlProvisionedConcurrency: 1
+    graphqlMaxProvisionedConcurrency: 5
+    graphqlPcAutoscaling: pc-autoscaling
+
+provider:
+  name: aws
+  runtime: nodejs22.x
+  architecture: arm64 # Graviton: about 20% cheaper per GB-second than x86
+  region: ${opt:region, 'ap-south-1'}
+  stage: ${opt:stage, 'prod'}
+  memorySize: 512
+  timeout: 15
+  logRetentionInDays: 30
+  versionFunctions: true # immutable versions, so a rollback is a pointer swap
+  tracing:
+    lambda: true
+  stackTags:
+    Project: bitcot
+    Environment: ${sls:stage}
+    ManagedBy: serverless
+
+  # Artifacts go to a Terraform-managed, versioned, encrypted bucket. A rollback
+  # can then always redeploy a previous artifact (see .github/workflows/deploy.yml).
+  deploymentBucket:
+    name: ${ssm:${param:ssm}/artifacts_bucket}
+  deploymentPrefix: serverless
+
+  iam:
+    # CloudFormation acts as this role. The CI identity can only *pass* it,
+    # so the GitHub Actions role itself cannot create Lambdas or IAM roles.
+    deploymentRole: ${ssm:${param:ssm}/cfn_exec_role_arn}
+
+  # Routes attach to the HTTP API created by Terraform (it sits behind CloudFront and WAF).
+  httpApi:
+    id: ${ssm:${param:ssm}/http_api_id}
+
+  websocketsApiName: bitcot-api-${sls:stage}-ws
+  websocketsApiRouteSelectionExpression: $request.body.action
+
+  environment:
+    STAGE: ${sls:stage}
+    NODE_OPTIONS: --enable-source-maps
+    CONNECTIONS_TABLE: !Ref ConnectionsTable
+
+build:
+  esbuild:
+    bundle: true
+    minify: true
+    sourcemap: true
+    target: node22
+    format: cjs # pg and the AWS SDK use require(); an ESM bundle would break them at runtime
+    # Bundle the AWS SDK too: versions are pinned and match what was tested in CI.
+    exclude:
+      - pg-native
+
+functions:
+  graphql:
+    handler: src/handlers/graphql.handler
+    description: Public GraphQL endpoint (queries -> RDS Proxy, mutations -> private Fargate server)
+    provisionedConcurrency: ${param:graphqlProvisionedConcurrency}
+    role: GraphqlRole
+    vpc: &vpc
+      securityGroupIds:
+        - ${ssm:${param:ssm}/lambda_sg_id}
+      subnetIds:
+        - ${ssm:${param:ssm}/private_subnet_a}
+        - ${ssm:${param:ssm}/private_subnet_b}
+    environment:
+      DB_PROXY_HOST: ${ssm:${param:ssm}/db_proxy_endpoint}
+      DB_NAME: ${ssm:${param:ssm}/db_name}
+      DB_APP_USER: ${ssm:${param:ssm}/db_app_user}
+      # Read replica ("none" when Terraform has not created one: reads then use the primary).
+      DB_REPLICA_HOST: ${ssm:${param:ssm}/db_replica_endpoint}
+      DB_READER_USER: ${ssm:${param:ssm}/db_reader_user}
+      # The replica presents an RDS CA certificate. Node.js 20+ Lambda runtimes ship the
+      # Amazon CA bundle (RDS included) but load it only when asked to.
+      NODE_EXTRA_CA_CERTS: /var/runtime/ca-cert.pem
+      GRAPHQL_SERVER_URL: ${ssm:${param:ssm}/graphql_server_url}
+      INTERNAL_TOKEN_SECRET_ARN: ${ssm:${param:ssm}/internal_token_secret_arn}
+      ORIGIN_VERIFY_SECRET_ARN: ${ssm:${param:ssm}/origin_verify_secret_arn}
+      WS_ENDPOINT: !Join ["", ["https://", !Ref WebsocketsApi, ".execute-api.", "${aws:region}", ".amazonaws.com/", "${sls:stage}"]]
+    events:
+      - httpApi:
+          method: POST
+          path: /graphql
+          # Cognito JWT authorizer (owned by Terraform): requests without a valid access
+          # token get a 401 from API Gateway and never invoke this function.
+          authorizer:
+            id: ${ssm:${param:ssm}/http_api_authorizer_id}
+
+  subscriptions:
+    handler: src/handlers/subscriptions.handler
+    description: GraphQL subscriptions over API Gateway WebSocket
+    role: SubscriptionsRole
+    timeout: 10
+    memorySize: 256
+    # No VPC: it only talks to DynamoDB and the API Gateway management API.
+    environment:
+      ALLOWED_ORIGIN: ${ssm:${param:ssm}/frontend_url}
+    events:
+      - websocket:
+          route: $connect
+          authorizer:
+            name: wsAuthorizer
+            identitySource:
+              - route.request.querystring.token
+      - websocket: $disconnect
+      - websocket: $default
+      - websocket: subscribe
+      - websocket: unsubscribe
+
+  wsAuthorizer:
+    handler: src/handlers/wsAuthorizer.handler
+    description: Verifies the Cognito access token on WebSocket $connect
+    role: WsAuthorizerRole
+    timeout: 5
+    memorySize: 256
+    environment:
+      COGNITO_USER_POOL_ID: ${ssm:${param:ssm}/cognito_user_pool_id}
+      COGNITO_CLIENT_ID: ${ssm:${param:ssm}/cognito_web_client_id}
+
+  migrate:
+    handler: src/handlers/migrate.handler
+    description: Applies DB migrations from inside the VPC (invoked by CI after deploy)
+    role: MigrateRole
+    timeout: 120
+    vpc: *vpc
+    environment:
+      DB_PROXY_HOST: ${ssm:${param:ssm}/db_proxy_endpoint}
+      DB_NAME: ${ssm:${param:ssm}/db_name}
+      DB_APP_USER: ${ssm:${param:ssm}/db_app_user}
+      DB_ADMIN_USER: ${ssm:${param:ssm}/db_admin_user}
+      DB_READER_USER: ${ssm:${param:ssm}/db_reader_user}
+      APP_USER_SECRET_ARN: ${ssm:${param:ssm}/app_user_secret_arn}
+
+resources:
+  - ${file(./resources/${param:graphqlPcAutoscaling}.yml)}
+  - Resources:
+      ConnectionsTable:
+        Type: AWS::DynamoDB::Table
+        Properties:
+          TableName: bitcot-api-${sls:stage}-ws-subscriptions
+          BillingMode: PAY_PER_REQUEST # scales to zero, no capacity planning
+          AttributeDefinitions:
+            - { AttributeName: connectionId, AttributeType: S }
+            - { AttributeName: subscriptionId, AttributeType: S }
+            - { AttributeName: ownerSub, AttributeType: S }
+          KeySchema:
+            - { AttributeName: connectionId, KeyType: HASH }
+            - { AttributeName: subscriptionId, KeyType: RANGE }
+          # Fan-out reads one user's subscriptions with a Query instead of scanning the table.
+          GlobalSecondaryIndexes:
+            - IndexName: byOwner
+              KeySchema:
+                - { AttributeName: ownerSub, KeyType: HASH }
+                - { AttributeName: subscriptionId, KeyType: RANGE }
+              Projection: { ProjectionType: ALL }
+          TimeToLiveSpecification: { AttributeName: ttl, Enabled: true }
+          SSESpecification: { SSEEnabled: true }
+          PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false } # ephemeral data
+
+      # ---------- One least-privilege role per function ----------
+      GraphqlRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: bitcot-api-${sls:stage}-graphql
+          AssumeRolePolicyDocument: &lambdaTrust
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Principal: { Service: lambda.amazonaws.com }
+                Action: sts:AssumeRole
+          ManagedPolicyArns: &vpcManaged
+            - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+            - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+          Policies:
+            - PolicyName: graphql
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: ConnectToRdsProxyAsAppUser
+                    Effect: Allow
+                    Action: rds-db:connect
+                    Resource: "arn:aws:rds-db:${aws:region}:${aws:accountId}:dbuser:${ssm:${param:ssm}/db_proxy_resource_id}/${ssm:${param:ssm}/db_app_user}"
+                  # Read-only role on the replica. With no replica the resource id is "none" and this matches nothing.
+                  - Sid: ConnectToReadReplicaAsReader
+                    Effect: Allow
+                    Action: rds-db:connect
+                    Resource: "arn:aws:rds-db:${aws:region}:${aws:accountId}:dbuser:${ssm:${param:ssm}/db_replica_resource_id}/${ssm:${param:ssm}/db_reader_user}"
+                  - Sid: ReadOwnSecrets
+                    Effect: Allow
+                    Action: secretsmanager:GetSecretValue
+                    Resource:
+                      - ${ssm:${param:ssm}/internal_token_secret_arn}
+                      - ${ssm:${param:ssm}/origin_verify_secret_arn}
+                  - Sid: FanOutToOwnerSubscriptions
+                    Effect: Allow
+                    Action: [dynamodb:Query, dynamodb:BatchWriteItem]
+                    Resource:
+                      - !GetAtt ConnectionsTable.Arn
+                      - !Join ["", [!GetAtt ConnectionsTable.Arn, "/index/byOwner"]]
+                  - Sid: PushToWebSockets
+                    Effect: Allow
+                    Action: execute-api:ManageConnections
+                    Resource: !Join ["", ["arn:aws:execute-api:${aws:region}:${aws:accountId}:", !Ref WebsocketsApi, "/${sls:stage}/POST/@connections/*"]]
+
+      SubscriptionsRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: bitcot-api-${sls:stage}-subscriptions
+          AssumeRolePolicyDocument: *lambdaTrust
+          ManagedPolicyArns:
+            - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+            - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+          Policies:
+            - PolicyName: subscriptions
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Effect: Allow
+                    Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:Query, dynamodb:BatchWriteItem]
+                    Resource: !GetAtt ConnectionsTable.Arn
+                  - Effect: Allow
+                    Action: execute-api:ManageConnections
+                    Resource: !Join ["", ["arn:aws:execute-api:${aws:region}:${aws:accountId}:", !Ref WebsocketsApi, "/${sls:stage}/POST/@connections/*"]]
+
+      # Only verifies JWTs: fetches Cognito's public JWKS over HTTPS. No AWS API access at all.
+      WsAuthorizerRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: bitcot-api-${sls:stage}-ws-authorizer
+          AssumeRolePolicyDocument: *lambdaTrust
+          ManagedPolicyArns:
+            - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+            - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+
+      MigrateRole:
+        Type: AWS::IAM::Role
+        Properties:
+          RoleName: bitcot-api-${sls:stage}-migrate
+          AssumeRolePolicyDocument: *lambdaTrust
+          ManagedPolicyArns: *vpcManaged
+          Policies:
+            - PolicyName: migrate
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: ConnectToRdsProxyAsAdmin
+                    Effect: Allow
+                    Action: rds-db:connect
+                    Resource: "arn:aws:rds-db:${aws:region}:${aws:accountId}:dbuser:${ssm:${param:ssm}/db_proxy_resource_id}/${ssm:${param:ssm}/db_admin_user}"
+                  - Sid: ReadAppUserPassword
+                    Effect: Allow
+                    Action: secretsmanager:GetSecretValue
+                    Resource: ${ssm:${param:ssm}/app_user_secret_arn}
+
+    Outputs:
+      WebSocketUrl:
+        Value: !Join ["", ["wss://", !Ref WebsocketsApi, ".execute-api.", "${aws:region}", ".amazonaws.com/", "${sls:stage}"]]

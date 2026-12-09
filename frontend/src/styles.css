@@ -1,0 +1,91 @@
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #16181d;
+  --muted: #667085;
+  --line: #e4e7ec;
+  --accent: #2f5bea;
+  --ok: #12a150;
+  --bad: #d92d20;
+  --pending: #b0b7c3;
+  color-scheme: light dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --ink: #e6e8ec;
+    --muted: #98a2b3;
+    --line: #2a2f3a;
+    --accent: #6d8cff;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.shell { max-width: 1040px; margin: 0 auto; padding: 32px 20px 48px; }
+
+.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 20px; }
+.eyebrow { margin: 0 0 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { margin: 0; font-size: 26px; font-weight: 650; }
+h2 { margin: 0 0 4px; font-size: 15px; }
+
+.live { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pending); flex: none; }
+.live--live .dot { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 20%, transparent); }
+.live--offline .dot { background: var(--bad); }
+
+.health { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 20px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 13px; }
+.pill-label { color: var(--muted); }
+.pill-value { font-weight: 600; }
+.pill-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pill--ok .dot { background: var(--ok); }
+.pill--bad .dot { background: var(--bad); }
+.pill--bad .pill-value { color: var(--bad); }
+
+.grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+
+.add { display: flex; gap: 8px; }
+.add input { flex: 1; padding: 10px 12px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px; }
+.add input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+button { font: inherit; font-size: 14px; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.ghost { background: transparent; color: var(--muted); border-color: var(--line); padding: 6px 12px; font-size: 13px; }
+button.ghost:hover { color: var(--ink); }
+button.danger:hover { color: var(--bad); border-color: var(--bad); }
+
+.meta { color: var(--muted); font-size: 13px; margin: 12px 0 8px; }
+.error { color: var(--bad); font-size: 14px; margin: 12px 0 0; }
+
+.tasks { list-style: none; margin: 0; padding: 0; }
+.tasks li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.tasks label { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+.tasks label span { overflow-wrap: anywhere; }
+.tasks input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+.tasks li.is-done label span { color: var(--muted); text-decoration: line-through; }
+.empty { color: var(--muted); font-size: 14px; justify-content: center !important; }
+
+.feed ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.feed li { padding: 8px 0; border-top: 1px solid var(--line); }
+.feed time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 8px; }
+
+.foot { margin-top: 24px; color: var(--muted); font-size: 12px; text-align: center; }
+
+/* auth */
+.account { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.user { font-size: 13px; color: var(--ink); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signin { max-width: 520px; margin: 12vh auto 0; padding: 32px; }
+.signin h1 { margin-bottom: 8px; }
+.signin .meta { font-size: 14px; line-height: 1.5; }
+.signin-actions { display: flex; gap: 8px; margin-top: 20px; }
+.signin-actions .ghost { padding: 9px 16px; font-size: 14px; }

@@ -1,0 +1,65 @@
+flowchart TB
+  user([Browser])
+
+  subgraph cicd["GitHub Actions"]
+    gha["test · scan · deploy · auto-rollback<br/>AWS access via OIDC (no keys)"]
+  end
+
+  subgraph identity["Identity"]
+    cognito["Amazon Cognito<br/>hosted login · OAuth2 PKCE · MFA"]
+  end
+
+  subgraph edge["Edge"]
+    cf["CloudFront + AWS WAF<br/>TLS · HTTP/3 · rate limiting · security headers"]
+  end
+
+  subgraph aws["AWS ap-south-1"]
+    direction TB
+    s3[("S3<br/>React build · private (OAC)")]
+    httpapi["API Gateway HTTP API<br/>JWT authorizer · throttling"]
+    wsapi["API Gateway WebSocket API"]
+    lauth["λ wsAuthorizer<br/>verifies JWT"]
+    lsub["λ subscriptions"]
+    ddb[("DynamoDB<br/>subscriptions")]
+
+    subgraph vpc["VPC · private subnets in 2 AZs"]
+      direction TB
+      lgql["λ graphql<br/>queries · mutations<br/>provisioned concurrency autoscaling"]
+      lmig["λ migrate"]
+      alb["Internal ALB"]
+      ecs["ECS Fargate · Apollo GraphQL server<br/>2–6 tasks · CPU/request autoscaling"]
+      proxy["RDS Proxy<br/>IAM auth · connection pooling"]
+      rds[("RDS PostgreSQL 16<br/>encrypted · TLS-only · backups")]
+      replica[("RDS read replica (optional)<br/>SELECT-only role · IAM auth")]
+    end
+
+    subgraph platform["Platform services"]
+      sm["Secrets Manager"]
+      ssm["SSM Parameter Store"]
+      cw["CloudWatch<br/>logs · metrics · alarms · dashboard"]
+      sns["SNS → email"]
+    end
+  end
+
+  user -->|sign in| cognito
+  user -->|HTTPS + Bearer token| cf
+  cf -->|"/*"| s3
+  cf -->|"/graphql (+ origin secret)"| httpapi
+  user -->|"WSS ?token="| wsapi
+  wsapi -->|$connect| lauth
+  wsapi --> lsub --> ddb
+  cognito -. "JWKS: API validates JWTs" .-> httpapi
+
+  httpapi --> lgql
+  lgql -->|reads| proxy
+  lgql -->|"mutations (+ internal token)"| alb --> ecs
+  ecs -->|writes| proxy
+  lmig -->|migrations| proxy
+  proxy --> rds
+  rds -. "async replication" .-> replica
+  lgql -. "reads when enabled<br/>(falls back to primary)" .-> replica
+  lgql -->|"publish events"| wsapi
+
+  vpc -. "secrets at runtime" .- sm
+  vpc -. "logs / metrics" .-> cw --> sns
+  gha -->|"deploy (reads config from SSM)"| aws

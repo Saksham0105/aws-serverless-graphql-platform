@@ -1,0 +1,38 @@
+{
+  "name": "bitcot-api-lambdas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GraphQL Lambda functions (queries, mutations, subscriptions, migrations), deployed with Serverless Framework v4",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "package": "serverless package --stage prod",
+    "deploy": "serverless deploy --stage prod"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@apollo/server": "^5.5.4",
+    "@as-integrations/aws-lambda": "^4.1.0",
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.1000.0",
+    "@aws-sdk/client-dynamodb": "^3.1000.0",
+    "@aws-sdk/client-secrets-manager": "^3.1000.0",
+    "@aws-sdk/lib-dynamodb": "^3.1000.0",
+    "@aws-sdk/rds-signer": "^3.1000.0",
+    "aws-jwt-verify": "^5.2.1",
+    "graphql": "^16.15.0",
+    "pg": "^8.23.1"
+  },
+  "overrides": {
+    "@graphql-tools/utils": "^12.0.2"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.145",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.0",
+    "serverless": "^4.48.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

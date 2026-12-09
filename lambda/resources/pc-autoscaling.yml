@@ -1,0 +1,27 @@
+# Lambda autoscaling: keep `min` warm instances of the VPC-attached GraphQL function
+# (no cold starts) and let Application Auto Scaling add more when utilization of the
+# provisioned instances goes above 70%. Traffic above the provisioned level still scales
+# on demand, so this only shapes latency and never caps throughput.
+Resources:
+  GraphqlPcScalableTarget:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    DependsOn: GraphqlProvConcLambdaAlias # alias created by `provisionedConcurrency`
+    Properties:
+      ServiceNamespace: lambda
+      ScalableDimension: lambda:function:ProvisionedConcurrency
+      ResourceId: function:bitcot-api-${sls:stage}-graphql:provisioned
+      MinCapacity: ${param:graphqlProvisionedConcurrency}
+      MaxCapacity: ${param:graphqlMaxProvisionedConcurrency}
+
+  GraphqlPcScalingPolicy:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Properties:
+      PolicyName: bitcot-api-${sls:stage}-graphql-pc-utilization
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref GraphqlPcScalableTarget
+      TargetTrackingScalingPolicyConfiguration:
+        TargetValue: 0.7
+        ScaleInCooldown: 300
+        ScaleOutCooldown: 60
+        PredefinedMetricSpecification:
+          PredefinedMetricType: LambdaProvisionedConcurrencyUtilization

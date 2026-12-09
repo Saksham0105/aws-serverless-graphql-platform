@@ -1,0 +1,92 @@
+# Manual, one-click rollback of any tier to a chosen version. The automated rollback
+# in deploy.yml covers failed deploys; this covers "it passed checks but is wrong".
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: What to roll back
+        type: choice
+        options: [lambda, ecs, frontend]
+        required: true
+      target:
+        description: >-
+          lambda: Serverless deployment timestamp (empty = the one before the latest) ·
+          ecs: task definition revision number (empty = previous revision) ·
+          frontend: git SHA of a release (required)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  PROJECT: bitcot
+  STAGE: prod
+  SLS_SERVICE: bitcot-api
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: scripts/load-ssm-env.sh
+
+      - name: Lambda
+        if: inputs.component == 'lambda'
+        working-directory: lambda
+        env:
+          SERVERLESS_ACCESS_KEY: ${{ secrets.SERVERLESS_ACCESS_KEY }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          npm ci
+          if [ -z "$TARGET" ]; then
+            TARGET=$(aws s3api list-objects-v2 --bucket "$SSM_ARTIFACTS_BUCKET" \
+              --prefix "serverless/$SLS_SERVICE/$STAGE/" --delimiter / --query 'CommonPrefixes[].Prefix' --output text |
+              tr '\t' '\n' | sed -nE 's#.*/([0-9]{13})-[^/]*/$#\1#p' | sort -n | tail -2 | head -1)
+          fi
+          echo "Rolling back Lambdas to $TARGET"
+          npx serverless rollback --stage "$STAGE" --region "$AWS_REGION" --timestamp "$TARGET"
+
+      - name: ECS
+        if: inputs.component == 'ecs'
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          current=$(aws ecs describe-services --cluster "$SSM_ECS_CLUSTER" --services "$SSM_ECS_SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          rev=${TARGET:-$(( ${current##*:} - 1 ))}
+          echo "Rolling ECS back from $current to $SSM_ECS_TASK_FAMILY:$rev"
+          aws ecs update-service --cluster "$SSM_ECS_CLUSTER" --service "$SSM_ECS_SERVICE" \
+            --task-definition "$SSM_ECS_TASK_FAMILY:$rev" >/dev/null
+          aws ecs wait services-stable --cluster "$SSM_ECS_CLUSTER" --services "$SSM_ECS_SERVICE"
+
+      - name: Frontend
+        if: inputs.component == 'frontend'
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          test -n "$TARGET" || { echo "::error::frontend rollback needs a release SHA"; exit 1; }
+          aws s3 sync "s3://$SSM_ARTIFACTS_BUCKET/frontend/releases/$TARGET/" dist --only-show-errors
+          test -f dist/index.html || { echo "::error::release $TARGET not found"; exit 1; }
+          scripts/deploy-frontend.sh dist
+          echo -n "$TARGET" | aws s3 cp - "s3://$SSM_ARTIFACTS_BUCKET/frontend/current"
+
+      - name: Verify
+        run: |
+          token=$(scripts/get-smoke-token.sh)
+          echo "::add-mask::$token"
+          SMOKE_TOKEN="$token" scripts/smoke-test.sh "$SSM_FRONTEND_URL"
