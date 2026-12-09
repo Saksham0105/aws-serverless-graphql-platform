@@ -9,9 +9,9 @@ Source: [architecture.mmd](architecture.mmd) (Mermaid; re-render with
 
 | Component | Service | Why |
 |---|---|---|
-| Frontend | S3 + CloudFront | Lowest-cost way to serve a SPA globally. No servers, so you pay per request |
+| Frontend | S3 + CloudFront, or Amplify Hosting (`frontend_hosting`) | Lowest-cost way to serve a SPA globally. No servers, so you pay per request. Amplify is the switch-in when CloudFront is not enabled on the account |
 | Authentication | Amazon Cognito user pool + hosted UI | Managed sign-up, email verification, password policy, MFA and token issuance; no user table or password hashing to own |
-| Edge security | AWS WAF on CloudFront | Rate limiting per IP plus AWS managed rule groups (common exploits, known bad inputs, IP reputation) |
+| Edge security | AWS WAF on CloudFront / the Amplify app | Rate limiting per IP plus AWS managed rule groups (common exploits, known bad inputs, IP reputation) |
 | Public API | API Gateway **HTTP API** | About 70% cheaper than a REST API, and Lambda proxy integration is all we need |
 | GraphQL Lambda | Node.js 22, arm64, in VPC | Handles queries directly (fast path) and proxies mutations to the private server |
 | Subscriptions | API Gateway WebSocket API + Lambda + DynamoDB | Lambda cannot hold long-lived connections, so API Gateway owns the socket and DynamoDB stores subscriptions |
@@ -28,6 +28,17 @@ AWS WAF cannot attach to an API Gateway HTTP API directly. Routing `/graphql` th
 CloudFront gives WAF coverage, one TLS certificate, and same-origin calls (so no CORS
 configuration at all). CloudFront adds a secret `x-origin-verify` header and the Lambda
 rejects requests without it, so the raw `execute-api` URL cannot bypass WAF.
+
+*Hosting switch (`frontend_hosting = "cloudfront" | "amplify"`).* New AWS accounts can be
+blocked from creating CloudFront distributions until AWS Support verifies them. The edge
+module can then serve the SPA from **Amplify Hosting** instead, with the same contract:
+`/graphql` is a reverse-proxy rewrite to the HTTP API (still same-origin, no CORS), SPA
+routes rewrite to `index.html`, security and cache headers are Amplify custom headers, and
+the same CLOUDFRONT-scope WAF web ACL is associated with the Amplify app. CI publishes the
+build as an Amplify manual deployment instead of an S3 sync. The one gap: Amplify cannot add
+the secret origin header, so that check is off (SSM `origin_verify_required = false`) and
+a direct `execute-api` call is still stopped by the JWT authorizer and API throttling,
+just not by WAF. Switching back is a one-line tfvars change plus `terraform apply`.
 
 **2. Authenticate at the edge, authorize at the data.**
 The SPA signs in with Cognito (authorization code + PKCE) and sends the access token as a

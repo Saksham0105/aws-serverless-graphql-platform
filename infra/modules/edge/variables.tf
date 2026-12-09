@@ -6,8 +6,18 @@ variable "region" {
   type = string
 }
 
+variable "hosting" {
+  description = "Frontend CDN: cloudfront (S3 + CloudFront) or amplify (Amplify Hosting)"
+  type        = string
+  default     = "cloudfront"
+  validation {
+    condition     = contains(["cloudfront", "amplify"], var.hosting)
+    error_message = "hosting must be cloudfront or amplify."
+  }
+}
+
 variable "domain_name" {
-  description = "Custom domain (e.g. app.example.com). Empty = use the *.cloudfront.net domain."
+  description = "Custom domain (e.g. app.example.com), CloudFront hosting only. Empty = use the *.cloudfront.net domain."
   type        = string
   default     = ""
 }

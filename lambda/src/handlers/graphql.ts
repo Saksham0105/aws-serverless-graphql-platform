@@ -131,9 +131,12 @@ const apolloHandler = startServerAndCreateLambdaHandler(
 /**
  * The API is only meant to be reached through CloudFront (which carries WAF and caching).
  * CloudFront injects a secret `x-origin-verify` header; direct calls to the
- * execute-api URL are rejected here.
+ * execute-api URL are rejected here. Amplify Hosting cannot add the header, so
+ * with that hosting mode the check is off (ORIGIN_VERIFY_REQUIRED=false) and the
+ * JWT authorizer plus API throttling are the API's protection.
  */
 async function fromCloudFront(event: APIGatewayProxyEventV2): Promise<boolean> {
+  if (process.env.ORIGIN_VERIFY_REQUIRED === "false") return true;
   const arn = process.env.ORIGIN_VERIFY_SECRET_ARN;
   if (!arn) return true; // not enforced (e.g. local tests)
   const expected = Buffer.from(await getSecret(arn));

@@ -28,6 +28,12 @@ variable "alert_emails" {
   type        = list(string)
 }
 
+variable "frontend_hosting" {
+  description = "cloudfront (S3 + CloudFront, the default) or amplify (Amplify Hosting, for accounts where CloudFront is not enabled yet)"
+  type        = string
+  default     = "cloudfront"
+}
+
 variable "domain_name" {
   description = "Optional custom domain for CloudFront, e.g. bitcot.example.com"
   type        = string

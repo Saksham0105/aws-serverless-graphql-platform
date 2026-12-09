@@ -1,12 +1,15 @@
 ###############################################################################
-# Edge: everything public-facing sits behind ONE CloudFront distribution.
+# Edge: everything public-facing sits behind ONE CDN hostname. `hosting` selects it:
 #
-#   https://<domain>/          -> S3 (private bucket, Origin Access Control)
-#   https://<domain>/graphql   -> API Gateway HTTP API -> Lambda   (no caching)
+#   cloudfront (default)                     amplify (amplify.tf)
+#   https://<domain>/        -> S3 via OAC   https://main.<app>.amplifyapp.com/ -> Amplify Hosting
+#   https://<domain>/graphql -> HTTP API     https://.../graphql -> HTTP API (reverse-proxy rewrite)
 #
-# Benefits: one TLS certificate, same-origin API (no CORS), AWS WAF in front of both
-# (WAF cannot attach to an HTTP API directly), and a secret origin header so the
-# raw execute-api URL cannot be used to bypass WAF.
+# Both give: managed TLS, CDN caching, a same-origin API (no CORS), AWS WAF in front of
+# the site and the API (WAF cannot attach to an HTTP API directly) and security headers.
+# CloudFront additionally adds a secret origin header, so the raw execute-api URL cannot
+# bypass WAF. Amplify Hosting is the fallback for accounts where CloudFront is not yet
+# enabled (new AWS accounts must be verified by AWS Support before creating distributions).
 ###############################################################################
 
 terraform {
@@ -28,15 +31,33 @@ terraform {
 data "aws_caller_identity" "current" {}
 
 locals {
-  use_custom_domain = var.domain_name != ""
-  frontend_url      = local.use_custom_domain ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.this.domain_name}"
-  api_origin_id     = "api-gateway"
-  s3_origin_id      = "frontend-s3"
+  use_cloudfront    = var.hosting == "cloudfront"
+  use_custom_domain = local.use_cloudfront && var.domain_name != ""
+  cloudfront_domain = one(aws_cloudfront_distribution.this[*].domain_name)
+  frontend_url = (local.use_cloudfront
+    ? (local.use_custom_domain ? "https://${var.domain_name}" : "https://${local.cloudfront_domain}")
+    : "https://${local.amplify_branch}.${one(aws_amplify_app.this[*].default_domain)}"
+  )
+  api_origin_id = "api-gateway"
+  s3_origin_id  = "frontend-s3"
 
   # AWS managed CloudFront policies
   cache_optimized        = "658327ea-f89d-4fab-a63d-7e88639e58f6"
   cache_disabled         = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
   all_viewer_except_host = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+
+  # Same policy on either CDN. connect-src: the app itself (incl. the same-origin /graphql),
+  # the WebSocket API and the Cognito domain used for the token exchange.
+  content_security_policy = join("; ", [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' data:",
+    "connect-src 'self' wss://*.execute-api.${var.region}.amazonaws.com ${var.auth_domain_url}",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "object-src 'none'",
+  ])
 }
 
 # ---------------------------------------------------------------------------
@@ -45,7 +66,7 @@ locals {
 resource "aws_apigatewayv2_api" "http" {
   name          = "${var.name}-http"
   protocol_type = "HTTP"
-  description   = "GraphQL HTTP API. Reached only through CloudFront."
+  description   = "GraphQL HTTP API. Reached through the CDN (CloudFront or Amplify Hosting)."
 }
 
 resource "aws_cloudwatch_log_group" "api_access" {
@@ -113,15 +134,17 @@ resource "aws_secretsmanager_secret_version" "origin_verify" {
 }
 
 # ---------------------------------------------------------------------------
-# Frontend bucket: private, encrypted, versioned and TLS-only
+# Frontend bucket (CloudFront hosting only): private, encrypted, versioned and TLS-only
 # ---------------------------------------------------------------------------
 resource "aws_s3_bucket" "frontend" {
+  count         = local.use_cloudfront ? 1 : 0
   bucket        = "${var.name}-frontend-${data.aws_caller_identity.current.account_id}"
   force_destroy = true # contents are build artifacts that can be reproduced from git
 }
 
 resource "aws_s3_bucket_public_access_block" "frontend" {
-  bucket                  = aws_s3_bucket.frontend.id
+  count                   = local.use_cloudfront ? 1 : 0
+  bucket                  = aws_s3_bucket.frontend[0].id
   block_public_acls       = true
   block_public_policy     = true
   ignore_public_acls      = true
@@ -129,14 +152,16 @@ resource "aws_s3_bucket_public_access_block" "frontend" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.use_cloudfront ? 1 : 0
+  bucket = aws_s3_bucket.frontend[0].id
   rule {
     object_ownership = "BucketOwnerEnforced"
   }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.use_cloudfront ? 1 : 0
+  bucket = aws_s3_bucket.frontend[0].id
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
@@ -145,14 +170,16 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "frontend" {
 }
 
 resource "aws_s3_bucket_versioning" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.use_cloudfront ? 1 : 0
+  bucket = aws_s3_bucket.frontend[0].id
   versioning_configuration {
     status = "Enabled"
   }
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.use_cloudfront ? 1 : 0
+  bucket = aws_s3_bucket.frontend[0].id
   rule {
     id     = "expire-old-versions"
     status = "Enabled"
@@ -164,7 +191,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "frontend" {
 }
 
 resource "aws_s3_bucket_policy" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.use_cloudfront ? 1 : 0
+  bucket = aws_s3_bucket.frontend[0].id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -173,15 +201,15 @@ resource "aws_s3_bucket_policy" "frontend" {
         Effect    = "Allow"
         Principal = { Service = "cloudfront.amazonaws.com" }
         Action    = "s3:GetObject"
-        Resource  = "${aws_s3_bucket.frontend.arn}/*"
-        Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.this.arn } }
+        Resource  = "${aws_s3_bucket.frontend[0].arn}/*"
+        Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.this[0].arn } }
       },
       {
         Sid       = "DenyInsecureTransport"
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:*"
-        Resource  = [aws_s3_bucket.frontend.arn, "${aws_s3_bucket.frontend.arn}/*"]
+        Resource  = [aws_s3_bucket.frontend[0].arn, "${aws_s3_bucket.frontend[0].arn}/*"]
         Condition = { Bool = { "aws:SecureTransport" = "false" } }
       },
     ]
@@ -216,6 +244,7 @@ resource "aws_acm_certificate_validation" "this" {
 # CloudFront
 # ---------------------------------------------------------------------------
 resource "aws_cloudfront_origin_access_control" "frontend" {
+  count                             = local.use_cloudfront ? 1 : 0
   name                              = "${var.name}-frontend"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
@@ -225,6 +254,7 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
 # SPA routing at the edge: /tasks/42 -> /index.html. A function is used instead of
 # custom error responses, which would also rewrite real API 403/404 errors.
 resource "aws_cloudfront_function" "spa_rewrite" {
+  count   = local.use_cloudfront ? 1 : 0
   name    = "${var.name}-spa-rewrite"
   runtime = "cloudfront-js-2.0"
   publish = true
@@ -238,7 +268,8 @@ resource "aws_cloudfront_function" "spa_rewrite" {
 }
 
 resource "aws_cloudfront_response_headers_policy" "security" {
-  name = "${var.name}-security-headers"
+  count = local.use_cloudfront ? 1 : 0
+  name  = "${var.name}-security-headers"
   security_headers_config {
     strict_transport_security {
       access_control_max_age_sec = 31536000
@@ -258,22 +289,14 @@ resource "aws_cloudfront_response_headers_policy" "security" {
       override        = true
     }
     content_security_policy {
-      content_security_policy = join("; ", [
-        "default-src 'self'",
-        "script-src 'self'",
-        "style-src 'self'",
-        "img-src 'self' data:",
-        "connect-src 'self' wss://*.execute-api.${var.region}.amazonaws.com ${var.auth_domain_url}",
-        "frame-ancestors 'none'",
-        "base-uri 'self'",
-        "object-src 'none'",
-      ])
-      override = true
+      content_security_policy = local.content_security_policy
+      override                = true
     }
   }
 }
 
 resource "aws_cloudfront_distribution" "this" {
+  count               = local.use_cloudfront ? 1 : 0
   enabled             = true
   comment             = "${var.name} frontend + GraphQL API"
   default_root_object = "index.html"
@@ -285,8 +308,8 @@ resource "aws_cloudfront_distribution" "this" {
 
   origin {
     origin_id                = local.s3_origin_id
-    domain_name              = aws_s3_bucket.frontend.bucket_regional_domain_name
-    origin_access_control_id = aws_cloudfront_origin_access_control.frontend.id
+    domain_name              = aws_s3_bucket.frontend[0].bucket_regional_domain_name
+    origin_access_control_id = aws_cloudfront_origin_access_control.frontend[0].id
   }
 
   origin {
@@ -313,10 +336,10 @@ resource "aws_cloudfront_distribution" "this" {
     cached_methods             = ["GET", "HEAD"]
     compress                   = true
     cache_policy_id            = local.cache_optimized
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.security.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.security[0].id
     function_association {
       event_type   = "viewer-request"
-      function_arn = aws_cloudfront_function.spa_rewrite.arn
+      function_arn = aws_cloudfront_function.spa_rewrite[0].arn
     }
   }
 
@@ -347,7 +370,8 @@ resource "aws_cloudfront_distribution" "this" {
 }
 
 # ---------------------------------------------------------------------------
-# AWS WAF (CloudFront scope, so it lives in us-east-1)
+# AWS WAF (CloudFront scope, so it lives in us-east-1). Attached to the distribution,
+# or associated with the Amplify app (amplify.tf).
 # ---------------------------------------------------------------------------
 resource "aws_wafv2_web_acl" "this" {
   count    = var.enable_waf ? 1 : 0

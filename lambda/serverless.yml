@@ -93,6 +93,7 @@ functions:
       GRAPHQL_SERVER_URL: ${ssm:${param:ssm}/graphql_server_url}
       INTERNAL_TOKEN_SECRET_ARN: ${ssm:${param:ssm}/internal_token_secret_arn}
       ORIGIN_VERIFY_SECRET_ARN: ${ssm:${param:ssm}/origin_verify_secret_arn}
+      ORIGIN_VERIFY_REQUIRED: ${ssm:${param:ssm}/origin_verify_required}
       WS_ENDPOINT: !Join ["", ["https://", !Ref WebsocketsApi, ".execute-api.", "${aws:region}", ".amazonaws.com/", "${sls:stage}"]]
     events:
       - httpApi:

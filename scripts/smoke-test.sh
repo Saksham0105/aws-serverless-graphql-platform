@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test through the real public path:
-#   CloudFront -> WAF -> API Gateway -> Lambda -> (RDS Proxy -> RDS) and (internal ALB -> Fargate)
+#   CDN (CloudFront or Amplify) -> WAF -> API Gateway -> Lambda -> (RDS Proxy -> RDS) and (internal ALB -> Fargate)
 #
 # usage: SMOKE_TOKEN=<cognito access token> smoke-test.sh <base-url> [expected-graphql-server-version]
 set -euo pipefail

@@ -2,9 +2,17 @@ output "frontend_url" {
   value = module.edge.frontend_url
 }
 
+output "frontend_hosting" {
+  value = module.edge.hosting
+}
+
 output "cloudfront_domain_name" {
-  description = "Point your custom domain's CNAME at this"
+  description = "Point your custom domain's CNAME at this (CloudFront hosting only)"
   value       = module.edge.cloudfront_domain_name
+}
+
+output "amplify_app_id" {
+  value = module.edge.amplify_app_id
 }
 
 output "acm_validation_records" {

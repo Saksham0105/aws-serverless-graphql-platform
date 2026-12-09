@@ -2,24 +2,47 @@ output "frontend_url" {
   value = local.frontend_url
 }
 
+output "hosting" {
+  value = var.hosting
+}
+
+# CloudFront hosting (null when hosting = amplify)
 output "frontend_bucket" {
-  value = aws_s3_bucket.frontend.bucket
+  value = one(aws_s3_bucket.frontend[*].bucket)
 }
 
 output "frontend_bucket_arn" {
-  value = aws_s3_bucket.frontend.arn
+  value = one(aws_s3_bucket.frontend[*].arn)
 }
 
 output "cloudfront_distribution_id" {
-  value = aws_cloudfront_distribution.this.id
+  value = one(aws_cloudfront_distribution.this[*].id)
 }
 
 output "cloudfront_distribution_arn" {
-  value = aws_cloudfront_distribution.this.arn
+  value = one(aws_cloudfront_distribution.this[*].arn)
 }
 
 output "cloudfront_domain_name" {
-  value = aws_cloudfront_distribution.this.domain_name
+  value = local.cloudfront_domain
+}
+
+# Amplify hosting (null when hosting = cloudfront)
+output "amplify_app_id" {
+  value = one(aws_amplify_app.this[*].id)
+}
+
+output "amplify_app_arn" {
+  value = one(aws_amplify_app.this[*].arn)
+}
+
+output "amplify_branch" {
+  value = local.use_amplify ? local.amplify_branch : null
+}
+
+# Only CloudFront can inject the secret origin header.
+output "origin_verify_enforced" {
+  value = local.use_cloudfront
 }
 
 output "http_api_id" {

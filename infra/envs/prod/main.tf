@@ -58,6 +58,7 @@ module "edge" {
   source          = "../../modules/edge"
   name            = local.name
   region          = var.region
+  hosting         = var.frontend_hosting
   domain_name     = var.domain_name
   enable_waf      = var.enable_waf
   jwt_issuer      = module.auth.issuer_url
@@ -106,6 +107,8 @@ module "cicd_iam" {
   ecs_task_role_arn           = module.graphql_server.task_role_arn
   frontend_bucket_arn         = module.edge.frontend_bucket_arn
   cloudfront_distribution_arn = module.edge.cloudfront_distribution_arn
+  amplify_app_arn             = module.edge.amplify_app_arn
+  amplify_branch              = coalesce(module.edge.amplify_branch, "main")
   cognito_user_pool_arn       = module.auth.user_pool_arn
   smoke_user_secret_arn       = module.auth.smoke_user_secret_arn
 }

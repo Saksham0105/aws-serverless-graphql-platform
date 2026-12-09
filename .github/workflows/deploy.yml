@@ -5,7 +5,7 @@
 #                         ├ serverless deploy  (Lambdas, WebSocket API)
 #                         ├ migrate (Lambda inside the VPC)
 #                         ├ ECS rolling deploy (circuit breaker + alarm rollback)
-#                         ├ smoke test through CloudFront
+#                         ├ smoke test through the CDN
 #                         ├ 3-minute alarm bake
 #                         └ on failure: serverless rollback + previous ECS revision
 #
@@ -116,7 +116,7 @@ jobs:
         run: scripts/ecs-deploy.sh "$SSM_ECR_REPOSITORY_URL:$VERSION" "$VERSION"
 
       # ------------------------------------------------------------ verify
-      - name: Smoke test (through CloudFront, WAF and the JWT authorizer)
+      - name: Smoke test (through the CDN, WAF and the JWT authorizer)
         env:
           CHECK_FRONTEND: "false"
         run: |
@@ -165,7 +165,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   frontend:
-    name: Frontend (S3 + CloudFront)
+    name: Frontend (CloudFront or Amplify Hosting)
     needs: backend
     runs-on: ubuntu-latest
     environment: production

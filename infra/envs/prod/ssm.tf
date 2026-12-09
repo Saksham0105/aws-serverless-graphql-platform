@@ -22,15 +22,20 @@ locals {
     db_admin_user          = module.database.admin_username
     db_reader_user         = module.database.reader_username
     # SSM rejects empty values, and Serverless fails on missing parameters: "none" means no replica.
-    db_replica_endpoint        = coalesce(module.database.replica_endpoint, "none")
-    db_replica_resource_id     = coalesce(module.database.replica_resource_id, "none")
-    app_user_secret_arn        = module.database.app_user_secret_arn
-    graphql_server_url         = module.graphql_server.internal_url
-    internal_token_secret_arn  = aws_secretsmanager_secret.internal_token.arn
-    origin_verify_secret_arn   = module.edge.origin_verify_secret_arn
-    frontend_url               = module.edge.frontend_url
-    frontend_bucket            = module.edge.frontend_bucket
-    cloudfront_distribution_id = module.edge.cloudfront_distribution_id
+    db_replica_endpoint       = coalesce(module.database.replica_endpoint, "none")
+    db_replica_resource_id    = coalesce(module.database.replica_resource_id, "none")
+    app_user_secret_arn       = module.database.app_user_secret_arn
+    graphql_server_url        = module.graphql_server.internal_url
+    internal_token_secret_arn = aws_secretsmanager_secret.internal_token.arn
+    origin_verify_secret_arn  = module.edge.origin_verify_secret_arn
+    origin_verify_required    = tostring(module.edge.origin_verify_enforced)
+    frontend_url              = module.edge.frontend_url
+    frontend_hosting          = module.edge.hosting
+    # Values that only exist for one hosting mode are "none" in the other.
+    frontend_bucket            = coalesce(module.edge.frontend_bucket, "none")
+    cloudfront_distribution_id = coalesce(module.edge.cloudfront_distribution_id, "none")
+    amplify_app_id             = coalesce(module.edge.amplify_app_id, "none")
+    amplify_branch             = coalesce(module.edge.amplify_branch, "none")
     ecr_repository_url         = module.graphql_server.ecr_repository_url
     ecs_cluster                = module.graphql_server.cluster_name
     ecs_service                = module.graphql_server.service_name

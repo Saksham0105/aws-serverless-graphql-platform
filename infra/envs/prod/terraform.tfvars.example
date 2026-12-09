@@ -2,7 +2,11 @@
 github_repository = "your-github-user/bitcot-graphql-serverless"
 alert_emails      = ["you@example.com"]
 
-# Optional custom domain. The DNS for it stays at your existing provider (e.g. Netlify):
+# Frontend CDN. Use "amplify" if the account cannot create CloudFront distributions yet
+# ("Your account must be verified before you can add new CloudFront resources").
+# frontend_hosting = "amplify"
+
+# Optional custom domain (CloudFront hosting only). The DNS for it stays at your existing provider (e.g. Netlify):
 # add the CNAMEs from the `acm_validation_records` output, then a CNAME to `cloudfront_domain_name`.
 # domain_name = "bitcot.example.com"
 

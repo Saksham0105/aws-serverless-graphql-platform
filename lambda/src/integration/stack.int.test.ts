@@ -169,6 +169,16 @@ describe("graphql Lambda -> Fargate GraphQL server -> PostgreSQL", () => {
     expect((await gql(undefined, "{ tasks { id } }")).status).toBe(401);
   });
 
+  it("Amplify hosting mode skips the origin header but still requires a user", async () => {
+    process.env.ORIGIN_VERIFY_REQUIRED = "false";
+    try {
+      expect((await gql(ALICE, "{ tasks { id } }", {}, "")).status).toBe(200);
+      expect((await gql(undefined, "{ tasks { id } }", {}, "")).status).toBe(401);
+    } finally {
+      delete process.env.ORIGIN_VERIFY_REQUIRED;
+    }
+  });
+
   it("reports every hop healthy", async () => {
     const { body } = await gql(ALICE, "{ health { lambda database readReplica graphqlServer } }");
     expect(body.data.health).toEqual({ lambda: "ok", database: "ok", readReplica: "ok", graphqlServer: "ok" });

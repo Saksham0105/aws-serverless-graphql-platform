@@ -4,7 +4,7 @@
 #  GitHub Actions --OIDC--> gha-deploy role   (no long-lived AWS keys anywhere)
 #       |  trust is limited to this repo's `main` branch and `production` environment
 #       |
-#       +-- can push images, update ECS, sync the frontend, invoke migrate, read SSM
+#       +-- can push images, update ECS, publish the frontend (S3/CloudFront or Amplify), invoke migrate, read SSM
 #       +-- can deploy CloudFormation stacks named bitcot-api-* ONLY by passing:
 #
 #  cfn-exec role (assumed by CloudFormation itself), which may create Lambda,
@@ -61,12 +61,42 @@ resource "aws_iam_role" "deploy" {
   })
 }
 
+# Frontend publishing: S3 sync + invalidation (CloudFront hosting) or a manual
+# deployment to the Amplify branch (Amplify hosting).
+locals {
+  # Encoded per branch: the two statement lists have different shapes.
+  frontend_statements = jsondecode(var.amplify_app_arn != null ? jsonencode([
+    {
+      Sid    = "AmplifyManualDeploy"
+      Effect = "Allow"
+      Action = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob", "amplify:ListJobs", "amplify:StopJob", "amplify:GetBranch"]
+      Resource = [
+        "${var.amplify_app_arn}/branches/${var.amplify_branch}",
+        "${var.amplify_app_arn}/branches/${var.amplify_branch}/jobs/*",
+      ]
+    },
+    ]) : jsonencode([
+    {
+      Sid      = "FrontendBucket"
+      Effect   = "Allow"
+      Action   = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+      Resource = [var.frontend_bucket_arn, "${var.frontend_bucket_arn}/*"]
+    },
+    {
+      Sid      = "CloudFrontInvalidate"
+      Effect   = "Allow"
+      Action   = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"]
+      Resource = var.cloudfront_distribution_arn
+    },
+  ]))
+}
+
 resource "aws_iam_role_policy" "deploy" {
   name = "deploy"
   role = aws_iam_role.deploy.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "ReadDeployConfig"
         Effect = "Allow"
@@ -149,19 +179,7 @@ resource "aws_iam_role_policy" "deploy" {
         Resource  = [var.ecs_execution_role_arn, var.ecs_task_role_arn]
         Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
       },
-      # ---- Frontend ----
-      {
-        Sid      = "FrontendBucket"
-        Effect   = "Allow"
-        Action   = ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = [var.frontend_bucket_arn, "${var.frontend_bucket_arn}/*"]
-      },
-      {
-        Sid      = "CloudFrontInvalidate"
-        Effect   = "Allow"
-        Action   = ["cloudfront:CreateInvalidation", "cloudfront:GetInvalidation"]
-        Resource = var.cloudfront_distribution_arn
-      },
+      ], local.frontend_statements, [
       # ---- Smoke test: sign in as the dedicated test user ----
       {
         Sid      = "ReadSmokeTestCredentials"
@@ -182,7 +200,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action   = ["cloudwatch:DescribeAlarms"]
         Resource = "*"
       },
-    ]
+    ])
   })
 }
 

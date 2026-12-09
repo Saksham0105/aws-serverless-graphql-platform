@@ -46,7 +46,18 @@ To sign in from a local dev server, add `http://localhost:5173/` to `extra_auth_
 > ECS tasks fail to start until the first pipeline run pushes an image (Terraform
 > references a `bootstrap` tag that does not exist yet). This is expected.
 
+### Frontend hosting: CloudFront (default) or Amplify Hosting
+
+If `terraform apply` fails with *"Your account must be verified before you can add new
+CloudFront resources"*, set `frontend_hosting = "amplify"` in `terraform.tfvars` and apply
+again. The site is then served at `https://main.<app-id>.amplifyapp.com` (the `frontend_url`
+output) and the pipeline deploys to Amplify automatically (it reads the mode from SSM). After
+AWS Support enables CloudFront, set it back to `cloudfront` and apply.
+
 ### Optional: custom domain on an external DNS provider (e.g. Netlify)
+
+CloudFront hosting only.
+
 
 1. Set `domain_name = "app.example.com"` in `terraform.tfvars`.
 2. `terraform apply -target=module.edge.aws_acm_certificate.this`

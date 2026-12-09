@@ -54,12 +54,25 @@ variable "ecs_task_role_arn" {
   type = string
 }
 
+# CloudFront hosting: bucket + distribution. Amplify hosting: app ARN + branch.
 variable "frontend_bucket_arn" {
-  type = string
+  type    = string
+  default = null
 }
 
 variable "cloudfront_distribution_arn" {
-  type = string
+  type    = string
+  default = null
+}
+
+variable "amplify_app_arn" {
+  type    = string
+  default = null
+}
+
+variable "amplify_branch" {
+  type    = string
+  default = "main"
 }
 
 variable "cognito_user_pool_arn" {

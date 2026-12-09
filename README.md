@@ -66,7 +66,7 @@ DB_PORT=5433 PG_ADMIN_PASSWORD=pw scripts/integration-test.sh
 
 | Assessment requirement | Implementation |
 |---|---|
-| React frontend, cost-optimised, caching, access control, SSL | S3 + CloudFront (PriceClass_200), OAC-only bucket, immutable hashed assets / no-cache `index.html`, ACM or CloudFront TLS, WAF, security headers. **User access control: Cognito login (PKCE, optional TOTP MFA), JWT authorizer on HTTP and WebSocket APIs, per-user data isolation** |
+| React frontend, cost-optimised, caching, access control, SSL | S3 + CloudFront (PriceClass_200) or Amplify Hosting (one tfvars switch, for accounts without CloudFront access), OAC-only bucket, immutable hashed assets / no-cache `index.html`, ACM or CloudFront TLS, WAF, security headers. **User access control: Cognito login (PKCE, optional TOTP MFA), JWT authorizer on HTTP and WebSocket APIs, per-user data isolation** |
 | Multiple TypeScript Lambdas for queries, mutations and subscriptions via SAM/Serverless | `graphql`, `subscriptions`, `wsAuthorizer` and `migrate` functions with Serverless Framework v4, esbuild, arm64, one IAM role per function |
 | Private GraphQL server on Fargate with IAM roles | Private subnets, internal ALB, separate execution and task roles, token auth, read-only root filesystem, non-root user |
 | RDS in a private subnet, connected to Lambda and Fargate | PostgreSQL 16, private subnets, SG chain `app → proxy → db`, RDS Proxy with IAM auth |

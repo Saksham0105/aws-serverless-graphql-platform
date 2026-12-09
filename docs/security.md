@@ -66,6 +66,11 @@ TLS-only bucket.
 - WAF: per-IP rate limit (1000 requests / 5 min), AWS managed rules (Common, Known Bad Inputs, IP reputation).
 - API Gateway throttling (100 rps steady, burst 200) protects Lambda, RDS Proxy and account concurrency.
 - The S3 bucket is readable only by this CloudFront distribution (OAC + `AWS:SourceArn`).
+- Amplify hosting mode: the same headers come from Amplify custom headers and the WAF web ACL is
+  associated with the Amplify app. The origin-verify header check is off because Amplify cannot
+  add it, so the API's own controls (JWT authorizer, throttling) cover direct `execute-api` calls.
+  The CI role then gets `amplify:CreateDeployment/StartDeployment/GetJob` on that branch only,
+  instead of S3 and CloudFront permissions.
 - WebSocket `$connect` checks the `Origin` header against the frontend URL.
 
 ## Workload hardening
