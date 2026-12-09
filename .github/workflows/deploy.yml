@@ -193,6 +193,7 @@ jobs:
             echo "VITE_WS_URL=$ws"
             echo "VITE_COGNITO_DOMAIN=$SSM_COGNITO_HOSTED_UI_URL"
             echo "VITE_COGNITO_CLIENT_ID=$SSM_COGNITO_WEB_CLIENT_ID"
+            echo "VITE_FRONTEND_HOSTING=$SSM_FRONTEND_HOSTING"
           } >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v7
