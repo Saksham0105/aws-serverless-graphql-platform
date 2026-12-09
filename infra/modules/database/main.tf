@@ -23,8 +23,9 @@ resource "aws_db_parameter_group" "this" {
   family = "postgres16"
 
   parameter {
-    name  = "rds.force_ssl" # reject any non-TLS connection
-    value = "1"
+    name         = "rds.force_ssl" # reject any non-TLS connection
+    value        = "1"
+    apply_method = "pending-reboot" # how RDS reports it; avoids a diff on every plan
   }
   parameter {
     name  = "log_min_duration_statement" # log slow queries (>500 ms) to CloudWatch

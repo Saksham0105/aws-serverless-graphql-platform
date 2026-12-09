@@ -18,29 +18,28 @@ locals {
   amplify_branch = "main"
 
   # Security and cache headers (Amplify's equivalent of the CloudFront response headers policy).
-  amplify_custom_headers = yamlencode({
-    customHeaders = [
-      {
-        pattern = "**"
-        headers = [
-          { key = "Strict-Transport-Security", value = "max-age=31536000; includeSubDomains; preload" },
-          { key = "X-Content-Type-Options", value = "nosniff" },
-          { key = "X-Frame-Options", value = "DENY" },
-          { key = "Referrer-Policy", value = "strict-origin-when-cross-origin" },
-          { key = "Content-Security-Policy", value = local.content_security_policy },
-        ]
-      },
-      {
-        # Vite emits content-hashed file names under /assets.
-        pattern = "/assets/**"
-        headers = [{ key = "Cache-Control", value = "public, max-age=31536000, immutable" }]
-      },
-      {
-        pattern = "/index.html"
-        headers = [{ key = "Cache-Control", value = "no-cache, no-store, must-revalidate" }]
-      },
-    ]
-  })
+  # Sent as the JSON list Amplify stores and returns, so plans stay clean (no diff each run).
+  amplify_custom_headers = jsonencode([
+    {
+      pattern = "**"
+      headers = [
+        { key = "Strict-Transport-Security", value = "max-age=31536000; includeSubDomains; preload" },
+        { key = "X-Content-Type-Options", value = "nosniff" },
+        { key = "X-Frame-Options", value = "DENY" },
+        { key = "Referrer-Policy", value = "strict-origin-when-cross-origin" },
+        { key = "Content-Security-Policy", value = local.content_security_policy },
+      ]
+    },
+    {
+      # Vite emits content-hashed file names under /assets.
+      pattern = "/assets/**"
+      headers = [{ key = "Cache-Control", value = "public, max-age=31536000, immutable" }]
+    },
+    {
+      pattern = "/index.html"
+      headers = [{ key = "Cache-Control", value = "no-cache, no-store, must-revalidate" }]
+    },
+  ])
 }
 
 resource "aws_amplify_app" "this" {

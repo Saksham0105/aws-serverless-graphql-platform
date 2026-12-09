@@ -140,11 +140,9 @@ resource "aws_cloudwatch_metric_alarm" "this" {
 locals {
   widget = { width = 8, height = 6 }
   dashboard_widgets = [
-    { title = "Lambda invocations / errors / throttles", metrics = flatten([for fn in values(local.lambda_functions) : [
-      ["AWS/Lambda", "Invocations", "FunctionName", fn],
-      ["AWS/Lambda", "Errors", "FunctionName", fn],
-      ["AWS/Lambda", "Throttles", "FunctionName", fn],
-    ]]), stat = "Sum" },
+    { title = "Lambda invocations / errors / throttles", # one metric row per (function, metric); flatten() would also flatten the rows themselves
+      metrics = [for p in setproduct(values(local.lambda_functions), ["Invocations", "Errors", "Throttles"]) :
+    ["AWS/Lambda", p[1], "FunctionName", p[0]]], stat = "Sum" },
     { title = "GraphQL Lambda duration p95 (ms)", metrics = [["AWS/Lambda", "Duration", "FunctionName", local.lambda_functions.graphql]], stat = "p95" },
     { title = "Lambda concurrent executions", metrics = [["AWS/Lambda", "ConcurrentExecutions", "FunctionName", local.lambda_functions.graphql]], stat = "Maximum" },
     { title = "API Gateway requests / 4xx / 5xx", metrics = [
