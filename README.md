@@ -1,10 +1,12 @@
 # Serverless GraphQL on AWS: React · Lambda · ECS Fargate · RDS
 
-A production-style GraphQL platform on AWS: a React frontend on CloudFront, TypeScript
+A production-style GraphQL platform on AWS: a React frontend on CloudFront or Amplify Hosting, TypeScript
 Lambda functions for GraphQL queries, mutations and subscriptions, a **private** Apollo
 GraphQL server on ECS Fargate, and PostgreSQL on RDS behind RDS Proxy. Terraform provisions it,
 Serverless Framework v4 deploys the Lambdas, and GitHub Actions ships it with automated
 testing, security scanning, smoke tests and automated rollback.
+
+**Demo video:** [Loom walkthrough of the live deployment](https://www.loom.com/share/2eff1361c33f4eeb89cc400976276452). The AWS resources were deleted after the recording.
 
 ![Architecture](docs/architecture.png)
 
@@ -70,11 +72,11 @@ DB_PORT=5433 PG_ADMIN_PASSWORD=pw scripts/integration-test.sh
 | Multiple TypeScript Lambdas for queries, mutations and subscriptions via SAM/Serverless | `graphql`, `subscriptions`, `wsAuthorizer` and `migrate` functions with Serverless Framework v4, esbuild, arm64, one IAM role per function |
 | Private GraphQL server on Fargate with IAM roles | Private subnets, internal ALB, separate execution and task roles, token auth, read-only root filesystem, non-root user |
 | RDS in a private subnet, connected to Lambda and Fargate | PostgreSQL 16, private subnets, SG chain `app → proxy → db`, RDS Proxy with IAM auth |
-| CI/CD with GitHub Actions, testing before production | Unit tests, typecheck, npm audit, **integration tests on a real PostgreSQL** (Lambda handlers → GraphQL server → DB), Trivy (image + IaC), tflint, shellcheck → approval gate → deploy → smoke test → alarm bake |
+| CI/CD with GitHub Actions, testing before production | Unit tests, typecheck, npm audit, **integration tests on a real PostgreSQL** (Lambda handlers → GraphQL server → DB), Trivy (image + IaC), tflint, shellcheck → optional approval gate → deploy → smoke test → alarm bake |
 | CloudWatch logs, metrics and alarms | Structured JSON logs, 20+ alarms (errors, latency, throttles, invocations, DB connections…), dashboard, SNS email |
 | IAM access control | GitHub OIDC (no keys), deploy role scoped by resource, CloudFormation execution role fenced to `bitcot-api-*`, least-privilege runtime roles |
 | Secrets Manager + GitHub Actions | All secrets read at runtime from Secrets Manager. CI holds no AWS secrets, only non-secret IDs from SSM |
-| Auto scaling (Lambda, ECS, RDS) | Lambda provisioned-concurrency target tracking, ECS CPU + request-count target tracking with Spot burst, RDS storage autoscaling + an optional read replica that serves the Lambda read path (SELECT-only IAM role, automatic fallback to the primary) |
+| Auto scaling (Lambda, ECS, RDS) | Lambda provisioned-concurrency target tracking (switched on automatically when the account's concurrency quota allows it; see Challenges), ECS CPU + request-count target tracking with Spot burst, RDS storage autoscaling + an optional read replica that serves the Lambda read path (SELECT-only IAM role, automatic fallback to the primary) |
 | Automated rollback | CloudFormation auto-rollback, `serverless rollback` on failed smoke test or alarm, ECS circuit breaker + alarm rollback, versioned frontend releases, manual rollback workflow |
 
 ## Challenges and how they were solved

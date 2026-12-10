@@ -71,7 +71,7 @@ The apex and any other records of the domain are not touched.
 
 | Where | Name | Value |
 |---|---|---|
-| Settings → Environments | `production` | Add yourself as a **required reviewer** (deploy approval gate) |
+| Settings → Environments | `production` | Optional: add yourself as a **required reviewer** to get a manual deploy approval gate |
 | Settings → Variables | `AWS_DEPLOY_ROLE_ARN` | `terraform output github_actions_role_arn` |
 | Settings → Variables | `AWS_REGION` | `ap-south-1` |
 | Settings → Secrets | `SERVERLESS_ACCESS_KEY` | Serverless Framework access key |
