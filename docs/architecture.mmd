@@ -1,65 +1,61 @@
+%% Bitcot task platform: how one request flows (read the numbers 1 to 8)
 flowchart TB
-  user([Browser])
+  user(["👤 User's browser<br/>React app"])
+  gha["GitHub Actions CI/CD<br/>test · scan · deploy · smoke test<br/>auto-rollback · OIDC (no AWS keys)"]
 
-  subgraph cicd["GitHub Actions"]
-    gha["test · scan · deploy · auto-rollback<br/>AWS access via OIDC (no keys)"]
-  end
-
-  subgraph identity["Identity"]
-    cognito["Amazon Cognito<br/>hosted login · OAuth2 PKCE · MFA"]
-  end
-
-  subgraph edge["Edge"]
-    cf["CDN + AWS WAF · one HTTPS origin<br/>CloudFront (default) or Amplify Hosting (deployed)<br/>TLS · caching · rate limiting · security headers"]
-  end
-
-  subgraph aws["AWS ap-south-1"]
+  subgraph aws["AWS · ap-south-1"]
     direction TB
-    s3[("React build<br/>S3 private bucket (OAC) or Amplify-managed")]
-    httpapi["API Gateway HTTP API<br/>JWT authorizer · throttling"]
-    wsapi["API Gateway WebSocket API"]
-    lauth["λ wsAuthorizer<br/>verifies JWT"]
-    lsub["λ subscriptions"]
-    ddb[("DynamoDB<br/>subscriptions")]
 
-    subgraph vpc["VPC · private subnets in 2 AZs"]
-      direction TB
-      lgql["λ graphql<br/>queries · mutations<br/>provisioned concurrency autoscaling"]
-      lmig["λ migrate"]
+    subgraph edge["Front door"]
+      direction LR
+      cognito["Amazon Cognito<br/>sign-in · JWT tokens"]
+      cdn["Amplify Hosting + AWS WAF<br/>(or CloudFront + S3)<br/>HTTPS · cache · rate limit"]
+      httpapi["API Gateway HTTP API<br/>JWT check on every request"]
+    end
+
+    subgraph vpc["VPC · private subnets in 2 AZs (no public access)"]
+      direction LR
+      lgql["λ graphql<br/>queries + mutations"]
       alb["Internal ALB"]
-      ecs["ECS Fargate · Apollo GraphQL server<br/>2–6 tasks · CPU/request autoscaling"]
-      proxy["RDS Proxy<br/>IAM auth · connection pooling"]
-      rds[("RDS PostgreSQL 16<br/>encrypted · TLS-only · backups")]
-      replica[("RDS read replica (optional)<br/>SELECT-only role · IAM auth")]
+      ecs["ECS Fargate<br/>GraphQL server<br/>2–6 tasks, auto scaling"]
+      proxy["RDS Proxy<br/>connection pool · IAM auth"]
+      rds[("RDS PostgreSQL 16<br/>encrypted · TLS · backups")]
+      lmig["λ migrate"]
+    end
+
+    subgraph realtime["Real-time updates"]
+      direction LR
+      wsapi["API Gateway<br/>WebSocket API"]
+      lws["λ wsAuthorizer<br/>+ λ subscriptions"]
+      ddb[("DynamoDB<br/>live connections")]
     end
 
     subgraph platform["Platform services"]
+      direction LR
       sm["Secrets Manager"]
       ssm["SSM Parameter Store"]
-      cw["CloudWatch<br/>logs · metrics · alarms · dashboard"]
-      sns["SNS → email"]
+      cw["CloudWatch<br/>logs · metrics · 21 alarms"]
+      sns["SNS"]
     end
   end
 
-  user -->|sign in| cognito
-  user -->|HTTPS + Bearer token| cf
-  cf -->|"/*"| s3
-  cf -->|"/graphql (proxied, same origin)"| httpapi
-  user -->|"WSS ?token="| wsapi
-  wsapi -->|$connect| lauth
-  wsapi --> lsub --> ddb
-  cognito -. "JWKS: API validates JWTs" .-> httpapi
+  admin(["📧 Ops email"])
 
-  httpapi --> lgql
-  lgql -->|reads| proxy
-  lgql -->|"mutations (+ internal token)"| alb --> ecs
-  ecs -->|writes| proxy
-  lmig -->|migrations| proxy
+  user -->|"① sign in"| cognito
+  user -->|"② open app"| cdn
+  cdn -->|"③ /graphql + token"| httpapi
+  cognito -. "token keys" .-> httpapi
+  httpapi -->|"④"| lgql
+  lgql -->|"⑤a read"| proxy
+  lgql -->|"⑤b write"| alb --> ecs
+  ecs -->|"⑥ save"| proxy
   proxy --> rds
-  rds -. "async replication" .-> replica
-  lgql -. "reads when enabled<br/>(falls back to primary)" .-> replica
-  lgql -->|"publish events"| wsapi
+  lmig -. "migrations" .-> proxy
+  lgql -->|"⑦ publish change"| wsapi
+  wsapi --- lws --- ddb
+  user <-->|"⑧ live updates"| wsapi
 
-  vpc -. "secrets at runtime" .- sm
-  vpc -. "logs / metrics" .-> cw --> sns
-  gha -->|"deploy (reads config from SSM)"| aws
+  vpc -. "secrets / logs" .-> platform
+  cw -->|"alarm"| sns --> admin
+
+  gha -->|"deploy"| aws
