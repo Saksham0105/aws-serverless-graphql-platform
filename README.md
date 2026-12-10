@@ -76,3 +76,16 @@ DB_PORT=5433 PG_ADMIN_PASSWORD=pw scripts/integration-test.sh
 | Secrets Manager + GitHub Actions | All secrets read at runtime from Secrets Manager. CI holds no AWS secrets, only non-secret IDs from SSM |
 | Auto scaling (Lambda, ECS, RDS) | Lambda provisioned-concurrency target tracking, ECS CPU + request-count target tracking with Spot burst, RDS storage autoscaling + an optional read replica that serves the Lambda read path (SELECT-only IAM role, automatic fallback to the primary) |
 | Automated rollback | CloudFormation auto-rollback, `serverless rollback` on failed smoke test or alarm, ECS circuit breaker + alarm rollback, versioned frontend releases, manual rollback workflow |
+
+## Challenges and how they were solved
+
+The platform was deployed to a brand-new AWS account, which hit several account-level limits. Each one was solved without dropping a requirement.
+
+| Challenge | What happened | Solution |
+|---|---|---|
+| **CloudFront not available on the new account** | Creating the CloudFront distribution was blocked until AWS verifies the account | Added a `frontend_hosting` switch (`cloudfront` or `amplify`). The live deployment uses **Amplify Hosting**, with the same WAF, security headers, caching rules and a same-origin `/graphql` proxy. The CloudFront + S3 path stays in the code and can be switched back with one variable |
+| **Free plan blocked RDS Proxy and backups** | The account's free plan rejected RDS Proxy and backup retention | Upgraded the account to a paid plan so the database setup matches production practice: RDS Proxy, 7-day automated backups, encryption and forced TLS |
+| **Lambda concurrency quota of 10** | New accounts get 10 concurrent executions instead of 1,000, so reserving provisioned concurrency failed the deploy | Terraform reads the account quota and publishes a concurrency profile to SSM. Serverless loads `standard` (provisioned concurrency + autoscaling) or `low-quota` (on-demand only). On a normal account the full autoscaling setup comes back automatically |
+| **GitHub OIDC trust failed** | The repository uses GitHub's immutable OIDC subject format (`owner@id/repo@id`), so the standard `repo:owner/repo` trust policy denied access | Made the subject prefix configurable (`github_oidc_subject_prefix`), so the CI role still trusts only this repository's `main` branch and `production` environment |
+| **Read replica vs. managed master password** | AWS does not allow a PostgreSQL read replica when the master password is managed by Secrets Manager | Chose security: the password stays managed and rotated in Secrets Manager, and the replica stays off. The replica code is ready (`db_create_read_replica`). See [docs/database.md](docs/database.md) |
+| **Frontend deploy permissions on Amplify** | The CI role was denied `amplify:CreateDeployment` | Added least-privilege Amplify permissions scoped to the `main` branch, its jobs and its deployments only |
