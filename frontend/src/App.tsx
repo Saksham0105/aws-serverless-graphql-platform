@@ -223,7 +223,7 @@ function TaskBoard({ user }: { user: User }) {
         <section className="hero">
           <div>
             <h1>Task board</h1>
-            <p className="sub">GraphQL queries, mutations and live subscriptions on AWS</p>
+            <p className="sub">GraphQL queries, mutations and live subscriptions on AWS . deployed by Github Actions</p>
           </div>
           <StackBadges />
         </section>
